@@ -84,6 +84,7 @@ static int b_setid(unsigned id) { (void)id; tl_set_guest_errno(1 /* EPERM */); r
 static int b_initgroups(const char *user, int group) { (void)user; (void)group; tl_set_guest_errno(1); return -1; }
 static int b_tcattr(int fd, void *t) { (void)fd; (void)t; tl_set_guest_errno(25 /* ENOTTY */); return -1; }
 static int b_tcsetattr(int fd, int act, const void *t) { (void)fd; (void)act; (void)t; tl_set_guest_errno(25); return -1; }
+static int b_tcflush(int fd, int queue) { (void)fd; (void)queue; tl_set_guest_errno(25 /* ENOTTY */); return -1; }
 static int b_execl(const char *path) { (void)path; tl_set_guest_errno(38 /* ENOSYS */); return -1; }
 static unsigned b_getgid(void) { return (unsigned)getgid(); }
 static unsigned b_umask(unsigned m) { return (unsigned)umask((mode_t)m); }
@@ -180,7 +181,7 @@ const tl_bionic_entry tl_tab_cxx[] = {
     TL_WRAP("__cxa_guard_acquire", b_cxa_guard_acquire), TL_WRAP("__cxa_guard_release", b_cxa_guard_release), TL_WRAP("__cxa_guard_abort", b_cxa_guard_abort),
     TL_DATA("__stack_chk_guard", &g_stack_chk_guard),
     TL_WRAP("getgid", b_getgid), TL_WRAP("setuid", b_setid), TL_WRAP("setgid", b_setid), TL_WRAP("initgroups", b_initgroups),
-    TL_WRAP("tcgetattr", b_tcattr), TL_WRAP("tcsetattr", b_tcsetattr), TL_WRAP("execl", b_execl),
+    TL_WRAP("tcgetattr", b_tcattr), TL_WRAP("tcsetattr", b_tcsetattr), TL_WRAP("tcflush", b_tcflush), TL_WRAP("execl", b_execl),
     TL_WRAP("umask", b_umask), TL_WRAP("alarm", b_alarm), TL_WRAP("mlock", b_mlock), TL_WRAP("kill", b_kill),
     TL_WRAP("sigprocmask", b_sigprocmask), TL_WRAP("sigprocmask64", b_sigprocmask),
     TL_DIRECT(sigsetjmp), TL_DIRECT(siglongjmp),

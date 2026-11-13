@@ -1,0 +1,127 @@
+name: Build Husk diagnostic IPA
+
+# Builds the Husk app from this fork, reusing the prebuilt QEMU / ANGLE / MoltenVK /
+# PS4 / guest / Java-runtime components from the official 3.4 IPA. That avoids
+# compiling QEMU, ANGLE and MoltenVK on the runner (the slow, fragile part).
+#
+# The result is an ad-hoc signed IPA. Re-sign it with Feather / Esign / Sideloadly
+# before installing.
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    # macos-latest is the newest image GitHub offers. Husk 3.4 was built with the
+    # iOS 27 SDK; if this image has an older Xcode the log will say so. Use a cloud
+    # Mac with Xcode 27 if the compile fails on an SDK-only API.
+    runs-on: macos-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcodebuild -showsdks | tail -20
+          df -h /
+
+      - name: Install tools
+        run: |
+          set -euo pipefail
+          brew update
+          brew install xcodegen qemu
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          fi
+          source "$HOME/.cargo/env"
+          rustup target add aarch64-apple-ios
+          rustup show active-toolchain
+          qemu-img --version | head -1
+
+      - name: Download official Husk 3.4 (prebuilt components)
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 --retry-delay 5 \
+            -o husk-official.ipa \
+            https://github.com/Leviidev/Husk/releases/download/3.4/Husk.ipa
+          rm -rf official && mkdir official
+          unzip -q husk-official.ipa -d official
+          test -d official/Payload/Husk.app
+
+      - name: Stage prebuilt libraries and guest data
+        run: |
+          set -euo pipefail
+          APP="$PWD/official/Payload/Husk.app"
+          mkdir -p build/ios-arm64/lib build/ios-arm64/sysroot/lib \
+                   guests/phase0 third_party/build/qemu-10.0.12-utm/pc-bios
+
+          # QEMU / ANGLE / PS4 dylibs: embedded by the app target.
+          cp "$APP/Frameworks/libqemu-aarch64-softmmu.dylib" build/ios-arm64/lib/
+          cp "$APP/Frameworks/libANGLE-shared.dylib"       build/ios-arm64/sysroot/lib/
+          cp "$APP/Frameworks/libhuskps4.dylib"            build/ios-arm64/lib/
+
+          # MoltenVK: project.yml wants an xcframework; the IPA carries a framework.
+          MVK="build/ios-arm64/lib/MoltenVK.xcframework"
+          rm -rf "$MVK"; mkdir -p "$MVK/ios-arm64"
+          cp -R "$APP/Frameworks/MoltenVK.framework" "$MVK/ios-arm64/MoltenVK.framework"
+          cat > "$MVK/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>AvailableLibraries</key>
+            <array>
+              <dict>
+                <key>LibraryIdentifier</key><string>ios-arm64</string>
+                <key>LibraryPath</key><string>MoltenVK.framework</string>
+                <key>SupportedArchitectures</key><array><string>arm64</string></array>
+                <key>SupportedPlatform</key><string>ios</string>
+              </dict>
+            </array>
+            <key>CFBundlePackageType</key><string>XFWK</string>
+            <key>XCFrameworkFormatVersion</key><string>1.0</string>
+          </dict>
+          </plist>
+          PLIST
+
+          # Guest kernel / initramfs and QEMU option ROMs staged by the Xcode
+          # pre-build script.
+          cp "$APP/vmlinuz-virt" "$APP/initramfs-virt" guests/phase0/
+          cp -R "$APP/pc-bios/." third_party/build/qemu-10.0.12-utm/pc-bios/
+          bzip2 -c "$APP/edk2-aarch64-code.fd" \
+            > third_party/build/qemu-10.0.12-utm/pc-bios/edk2-aarch64-code.fd.bz2
+
+          # Resources the pre-build script rsyncs into the bundle.
+          rm -rf build/android-system build/java-runtime
+          cp -R "$APP/android-system" build/android-system
+          cp -R "$APP/java-runtime"  build/java-runtime
+
+          ls -lh build/ios-arm64/lib build/ios-arm64/sysroot/lib
+
+      - name: Build Rust remote-pairing library
+        run: |
+          set -euo pipefail
+          source "$HOME/.cargo/env"
+          ./scripts/build_rppairing_ios.sh
+
+      - name: Generate Xcode project
+        run: |
+          set -euo pipefail
+          cd src/app
+          xcodegen generate --quiet
+
+      - name: Build and package IPA
+        run: |
+          set -euo pipefail
+          ./scripts/package_ipa.sh build/Husk-diag.ipa
+          ls -lh build/Husk-diag.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Husk-diag-ipa
+          path: build/Husk-diag.ipa
+          retention-days: 7

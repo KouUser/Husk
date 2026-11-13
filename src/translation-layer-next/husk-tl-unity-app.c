@@ -268,6 +268,11 @@ static void *java_boot(void *arg)
     snprintf(v, sizeof(v), "%s", A.data); setenv("ANDROID_DATA", v, 1);
     tl_jni_init();
     if (!tl_dvm_start(boot, nb)) { tl_log_line("java: the runtime did not start"); *ok = false; return NULL; }
+    /* Diagnostic build: JNI lookups and DVM class/native resolution go to the log, so the last
+     * call before an AOT/managed crash can be seen. Level 2 would log every call (too large). */
+    tl_jni_set_trace(1);
+    tl_dvm_set_trace(1);
+    tl_log_line("diag: JNI/DVM trace level 1 enabled");
     snprintf(v, sizeof(v), "%s/com.android.i18n/lib64", r); tl_ld_add_search_dir(v);
     snprintf(v, sizeof(v), "%s/com.android.conscrypt/lib64", r); tl_ld_add_search_dir(v);
     snprintf(v, sizeof(v), "%s/com.android.art/lib64", r);

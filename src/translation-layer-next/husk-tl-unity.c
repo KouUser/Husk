@@ -2,10 +2,13 @@
 #define _DARWIN_C_SOURCE
 #include "husk-tl-unity.h"
 
+#include <dlfcn.h>
+#include <execinfo.h>
 #include <pthread.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stdatomic.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -58,6 +61,24 @@ static void (*il2_end_catch)(void);
 static _Thread_local jmp_buf g_unity_jmp;
 static _Thread_local int g_unity_jmp_armed;   /* 1: init on UnityMain (longjmp); 2: a frame (do not longjmp out of nativeRender) */
 
+/* Husk 3.4 has no managed stack for some AOT exceptions (st stays empty). Log a native
+ * backtrace with module + offset so the failing guest code can be located offline. */
+static void unity_native_backtrace(const char *why)
+{
+    void *frames[64];
+    int n = backtrace(frames, 64);
+    tl_log_line("unity: native backtrace (%s): %d frames", why, n);
+    for (int i = 0; i < n; i++) {
+        Dl_info info;
+        if (dladdr(frames[i], &info) && info.dli_fname)
+            tl_log_line("unity:   #%d %p %s + %#lx %s", i, frames[i], info.dli_fname,
+                        (unsigned long)((uintptr_t)frames[i] - (uintptr_t)info.dli_fbase),
+                        info.dli_sname ? info.dli_sname : "");
+        else
+            tl_log_line("unity:   #%d %p", i, frames[i]);
+    }
+}
+
 static void il2cpp_dump_ex(void *ex, const char *why)
 {
     char msg[1024] = {0}, st[4096] = {0};
@@ -65,6 +86,8 @@ static void il2cpp_dump_ex(void *ex, const char *why)
     if (il2_fmt_st && ex) il2_fmt_st(ex, st, (int)sizeof st);
     tl_log_line("unity: %s: %s", why, msg[0] ? msg : "(no IL2CPP message)");
     if (st[0]) tl_log_line("unity: IL2CPP stack:\n%s", st);
+    else if (!strcmp(why, "uncaught Il2CppExceptionWrapper") || !strcmp(why, "uncaught thrown object"))
+        unity_native_backtrace(why);
 }
 
 /* Il2CppExceptionWrapper is `struct { Il2CppException *ex; }` thrown as a C++ object. */
