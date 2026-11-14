@@ -33,10 +33,15 @@ jobs:
           set -euo pipefail
           brew update
           brew install xcodegen qemu
-          if ! command -v rustup >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          # GitHub's macOS image can have rustup without ~/.cargo/env; make sure we
+          # have the official proxies in ~/.cargo/bin that cargo/rustup use.
+          if [ ! -x "$HOME/.cargo/bin/cargo" ]; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal
           fi
-          source "$HOME/.cargo/env"
+          if [ -f "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          command -v rustup
+          command -v cargo
           rustup target add aarch64-apple-ios
           rustup show active-toolchain
           qemu-img --version | head -1
@@ -104,7 +109,9 @@ jobs:
       - name: Build Rust remote-pairing library
         run: |
           set -euo pipefail
-          source "$HOME/.cargo/env"
+          if [ -f "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          command -v cargo
           ./scripts/build_rppairing_ios.sh
 
       - name: Generate Xcode project
