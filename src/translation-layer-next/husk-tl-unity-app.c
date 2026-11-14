@@ -617,6 +617,14 @@ void husk_sdl_set_keyboard_handler(void (*handler)(int action)) { tl_sdl_set_key
 void husk_sdl_commit_text(const char *utf8) { if (atomic_load(&A.state) == HUSK_UNITY_RUNNING && A.engine == ENGINE_SDL) tl_sdl_commit_text(utf8); }
 void husk_sdl_key(int keycode, int down) { if (atomic_load(&A.state) == HUSK_UNITY_RUNNING && A.engine == ENGINE_SDL) tl_sdl_key(keycode, down != 0); }
 
+/* A Godot game's keyboard (GodotIO.showKeyboard/hideKeyboard): show/hide on the game's thread, text and
+ * keys through the engine's own GodotLib.key path. */
+void husk_godot_set_keyboard_handler(void (*handler)(int action, const char *text, int multiline, int type)) { tl_godot_set_keyboard_handler(handler); }
+static bool godot_running(void) { return atomic_load(&A.state) == HUSK_UNITY_RUNNING && A.engine == ENGINE_GODOT; }
+void husk_godot_key(int keycode, int down) { if (godot_running()) tl_godot_key(keycode, down != 0); }
+void husk_godot_key_unicode(int keycode, int unicode, int down) { if (godot_running()) tl_godot_key_unicode(keycode, unicode, down != 0); }
+void husk_godot_text(const char *utf8) { if (godot_running()) tl_godot_text(utf8); }
+
 /* ---------------------------------------------------------------- controllers */
 
 void husk_gamepad_connect(int slot, const char *name) { tl_pad_connect(slot, name); }

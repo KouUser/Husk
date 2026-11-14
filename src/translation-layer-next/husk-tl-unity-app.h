@@ -125,6 +125,12 @@ int husk_apk_split_required(const char *apk);
 void husk_sdl_set_keyboard_handler(void (*handler)(int action));
 void husk_sdl_commit_text(const char *utf8);
 void husk_sdl_key(int keycode, int down);
+/* Soft keyboard for a Godot game (GodotIO.showKeyboard/hideKeyboard): action 1 = show (text, multiline, type),
+ * 2 = hide. Typed text goes in with husk_godot_text; Backspace (67) and Enter (66) with husk_godot_key. */
+void husk_godot_set_keyboard_handler(void (*handler)(int action, const char *text, int multiline, int type));
+void husk_godot_key(int keycode, int down);
+void husk_godot_key_unicode(int keycode, int unicode, int down);
+void husk_godot_text(const char *utf8);
 /* Soft keyboard for a cocos2d-x game. The handler is told (on the game's GL thread) 0 = toggle, 1 = show, 2 = hide. */
 void husk_cocos_set_keyboard_handler(void (*handler)(int action));
 /* A Unity game's keyboard (TouchScreenKeyboard): the game asks for it (action 1 with kind = TouchScreenKeyboardType | 0x100 secure

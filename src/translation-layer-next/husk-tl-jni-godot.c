@@ -37,6 +37,11 @@ static void host_path(const char *path, char *buf, size_t n)
 
 static struct { char data[512], files[600], cache[600], pkg[128]; int w, h; } G;
 
+/* GodotIO's keyboard: the host shows/hides the iPhone keyboard from this, and the engine keeps
+ * receiving keys through tl_godot_key/tl_godot_text. Set by husk_godot_set_keyboard_handler. */
+static void (*g_keyboard_hook)(int action, const char *text, int multiline, int type);
+void tl_godot_set_keyboard_handler(void (*fn)(int action, const char *text, int multiline, int type)) { g_keyboard_hook = fn; }
+
 static jvalue vl(void *p) { jvalue v; v.j = 0; v.l = p; return v; }
 static jvalue vi(int i) { jvalue v; v.j = 0; v.i = i; return v; }
 static jvalue vj(int64_t j) { jvalue v; v.j = j; return v; }
@@ -340,6 +345,28 @@ static void G_emptyString(tl_jcall *c) { c->ret = vl(STR("")); }
 static void G_finish(tl_jcall *c) { (void)c; tl_godot_quit(); c->ret = vz(1); }
 static void G_alert(tl_jcall *c) { tl_log_line("godot: alert \"%s\": %s", S(c->args[1].l), S(c->args[0].l)); }
 
+/* Godot 3: showKeyboard(String existingText, int maxLength, int cursor, int selectionLength, int type) */
+static void IO_showKeyboard3(tl_jcall *c)
+{
+    const char *text = S(c->args[0].l);
+    tl_log_line("godot: showKeyboard(text=%s, type=%d)", text, c->args[4].i);
+    if (g_keyboard_hook) g_keyboard_hook(1, text, 0, c->args[4].i);
+}
+/* Godot 3.5/4: showKeyboard(String existingText, boolean multiline, int maxLength,
+ * int cursorStart, int cursorEnd) -- the last argument is not a keyboard type. */
+static void IO_showKeyboard4(tl_jcall *c)
+{
+    const char *text = S(c->args[0].l);
+    tl_log_line("godot: showKeyboard(text=%s, multiline=%d, max=%d)", text, c->args[1].z != 0, c->args[2].i);
+    if (g_keyboard_hook) g_keyboard_hook(1, text, c->args[1].z != 0, 0);
+}
+static void IO_hideKeyboard(tl_jcall *c)
+{
+    (void)c;
+    tl_log_line("godot: hideKeyboard");
+    if (g_keyboard_hook) g_keyboard_hook(2, NULL, 0, 0);
+}
+
 #define IO "org/godotengine/godot/GodotIO"
 #define FA "org/godotengine/godot/io/file/FileAccessHandler"
 #define DA "org/godotengine/godot/io/directory/DirectoryAccessHandler"
@@ -355,8 +382,9 @@ static const tl_jhle k_godot[] = {
     M(IO, "getSystemDir", "(IZ)Ljava/lang/String;", IO_systemDir), M(IO, "openURI", "(Ljava/lang/String;)I", IO_openURI),
     M(IO, "getWindowSafeArea", "()[I", IO_safeArea), M(IO, "getDisplaySafeArea", "()[I", IO_safeArea),
     M(IO, "getDisplayCutouts", "()[I", IO_cutouts),
-    M(IO, "showKeyboard", "(Ljava/lang/String;IIII)V", Noop), M(IO, "showKeyboard", "(Ljava/lang/String;ZIII)V", Noop),
-    M(IO, "hideKeyboard", "()V", Noop), M(IO, "hasHardwareKeyboard", "()Z", RetFalse),
+    M(IO, "showKeyboard", "(Ljava/lang/String;IIII)V", IO_showKeyboard3),
+    M(IO, "showKeyboard", "(Ljava/lang/String;ZIII)V", IO_showKeyboard4),
+    M(IO, "hideKeyboard", "()V", IO_hideKeyboard), M(IO, "hasHardwareKeyboard", "()Z", RetFalse),
 
     M(FA, "fileOpen", "(Ljava/lang/String;I)I", FA_open), M(FA, "fileClose", "(I)V", FA_close),
     M(FA, "fileGetSize", "(I)J", FA_size), M(FA, "fileGetPosition", "(I)J", FA_pos),

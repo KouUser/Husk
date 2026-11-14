@@ -42,6 +42,13 @@ void tl_godot_quit(void);
 void tl_godot_touch(int phase, int id, float x, float y);
 /* An Android key code, pressed and released (4 is Back). */
 void tl_godot_key(int keycode, bool down);
+/* A key with the Unicode code point Android's key event carries (0 when the key types nothing). */
+void tl_godot_key_unicode(int keycode, int unicode, bool down);
+/* Typed text, as UTF-8: one GodotLib.key down/up pair per code point (newline is KEYCODE_ENTER). */
+void tl_godot_text(const char *utf8);
+/* GodotIO.showKeyboard/hideKeyboard, from the engine's thread: action 1 shows (text, multiline, type),
+ * action 2 hides. Set by the host before the game starts. */
+void tl_godot_set_keyboard_handler(void (*fn)(int action, const char *text, int multiline, int type));
 
 typedef struct tl_godot_perf { double fps, mean_ms, max_ms; } tl_godot_perf;
 void tl_godot_perf_snapshot(tl_godot_perf *out);

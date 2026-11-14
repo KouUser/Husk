@@ -110,6 +110,9 @@ final class TLUnityUIView: UIView, UIKeyInput {
         } else if engine == .minecraft {
             TLUnityUIView.cocosView = self
             TLUnityUIView.installGameActivityKeyboardHandler()
+        } else if engine == .godot {
+            TLUnityUIView.cocosView = self
+            TLUnityUIView.installGodotKeyboardHandler()
         } else if engine == .java {
             TLUnityUIView.cocosView = self
             TLUnityUIView.installJavaHandlers()
@@ -341,7 +344,7 @@ final class TLUnityUIView: UIView, UIKeyInput {
 
     /// A game asks for the keyboard when its text field is tapped. The keyboard belongs to this view; what it types goes
     /// to the game, and a strip above the keyboard shows the text, because in landscape the keyboard covers the game's field.
-    override var canBecomeFirstResponder: Bool { engine == .cocos || engine == .sdl || engine == .minecraft || engine == .flutter || engine == .java || engine == .unity }
+    override var canBecomeFirstResponder: Bool { engine == .cocos || engine == .sdl || engine == .minecraft || engine == .flutter || engine == .java || engine == .unity || engine == .godot }
     var hasText: Bool { true }
     var autocorrectionType: UITextAutocorrectionType = .no
     var autocapitalizationType: UITextAutocapitalizationType = .none
@@ -378,7 +381,7 @@ final class TLUnityUIView: UIView, UIKeyInput {
         bar.addSubview(done)
         return bar
     }()
-    override var inputAccessoryView: UIView? { engine == .cocos || engine == .sdl || engine == .minecraft || engine == .unity ? keyboardBar : nil }
+    override var inputAccessoryView: UIView? { engine == .cocos || engine == .sdl || engine == .minecraft || engine == .unity || engine == .godot ? keyboardBar : nil }
 
     /// The keyboard was opened from the screen's keyboard button, not by a field in the app: what is typed then is key presses for
     /// apps that read keys themselves (an SDL game's menus, a terminal), where the engine has keys to send.
@@ -427,6 +430,13 @@ final class TLUnityUIView: UIView, UIKeyInput {
 
     func insertText(_ text: String) {
         if openedByHand, engine == .sdl { pressSDLKeys(text); return }
+        if engine == .godot {
+            if text == "\n" { husk_godot_key(66, 1); husk_godot_key(66, 0); return }   // KEYCODE_ENTER
+            husk_godot_text(text)
+            typed += text
+            typedLabel.text = isSecureTextEntry ? String(repeating: "•", count: typed.count) : typed
+            return
+        }
         if engine == .java {
             // The app's own text field shows what is typed; Return is the field's action (a new line in a multi-line one).
             if text == "\n" { husk_java_text_action() } else { husk_java_insert_text(text) }
@@ -454,6 +464,12 @@ final class TLUnityUIView: UIView, UIKeyInput {
 
     func deleteBackward() {
         if openedByHand, engine == .sdl { husk_sdl_key(67, 1); husk_sdl_key(67, 0); return }   // KEYCODE_DEL
+        if engine == .godot {
+            husk_godot_key(67, 1); husk_godot_key(67, 0)                                       // KEYCODE_DEL
+            if !typed.isEmpty { typed.removeLast() }
+            typedLabel.text = isSecureTextEntry ? String(repeating: "•", count: typed.count) : typed
+            return
+        }
         if engine == .java { husk_java_delete_backward(); return }
         if engine == .flutter { husk_flutter_delete_backward(); return }
         if engine == .unity { husk_unity_delete_backward() }
@@ -468,7 +484,8 @@ final class TLUnityUIView: UIView, UIKeyInput {
 
     /// Return, or the Done button: what Android's "done" action does -- the game gets a newline, and the keyboard goes.
     private func finishTyping() {
-        if engine == .unity { husk_unity_finish_text(1) }   // the dialog's OK: the field keeps the text, and the game hears it is done
+        if engine == .godot { husk_godot_key(66, 1); husk_godot_key(66, 0) }   // KEYCODE_ENTER
+        else if engine == .unity { husk_unity_finish_text(1) }   // the dialog's OK: the field keeps the text, and the game hears it is done
         else if engine == .sdl { husk_sdl_key(66, 1); husk_sdl_key(66, 0) }   // KEYCODE_ENTER
         else if engine == .minecraft { husk_ga_editor_action() }        // the field's own action: send the chat, name the world
         else { husk_cocos_insert_text("\n") }
@@ -696,6 +713,36 @@ final class TLUnityUIView: UIView, UIKeyInput {
             DispatchQueue.main.async {
                 guard let view = TLUnityUIView.cocosView else { return }
                 if action == 1 { view.openedByHand = false; view.setTyped(""); view.becomeFirstResponder() } else { view.resignFirstResponder() }
+            }
+        }
+    }
+
+    /// A Godot game's requests (GodotIO.showKeyboard/hideKeyboard, from its thread): 1 shows the keyboard,
+    /// 2 hides it. Typed text goes into the engine through GodotLib.key (husk_godot_text).
+    static func installGodotKeyboardHandler() {
+        husk_godot_set_keyboard_handler { action, text, multiline, type in
+            DispatchQueue.main.async {
+                guard let view = TLUnityUIView.cocosView, view.engine == .godot else { return }
+                if action == 1 {
+                    // Godot's KeyboardType: 0 default, 1 multiline, 2 number, 3 decimal, 4 phone,
+                    // 5 email, 6 password, 7 URL.
+                    switch type {
+                    case 2: view.keyboardType = .numberPad
+                    case 3: view.keyboardType = .decimalPad
+                    case 4: view.keyboardType = .phonePad
+                    case 5: view.keyboardType = .emailAddress
+                    case 7: view.keyboardType = .URL
+                    default: view.keyboardType = .default
+                    }
+                    view.isSecureTextEntry = type == 6
+                    view.returnKeyType = multiline != 0 ? .default : .done
+                    let existing = text.map { String(cString: $0) } ?? ""
+                    view.setTyped(view.isSecureTextEntry ? "" : existing)
+                    view.openedByHand = false
+                    if view.isFirstResponder { view.reloadInputViews() } else { view.becomeFirstResponder() }
+                } else {
+                    view.resignFirstResponder()
+                }
             }
         }
     }

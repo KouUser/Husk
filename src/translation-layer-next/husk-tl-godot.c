@@ -184,7 +184,7 @@ bool tl_godot_start(const tl_godot_config *cfg)
 
 /* ------------------------------------------------------------------ input */
 
-typedef struct { int kind, phase, id, key; bool down; float x, y; } event;
+typedef struct { int kind, phase, id, key, unicode; bool down; float x, y; } event;
 enum { EV_TOUCH, EV_KEY };
 static pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
 static event q[256];
@@ -200,6 +200,43 @@ static void enqueue(event e)
 
 void tl_godot_touch(int phase, int id, float x, float y) { enqueue((event){ .kind = EV_TOUCH, .phase = phase, .id = id, .x = x, .y = y }); }
 void tl_godot_key(int keycode, bool down) { enqueue((event){ .kind = EV_KEY, .key = keycode, .down = down }); }
+void tl_godot_key_unicode(int keycode, int unicode, bool down) { enqueue((event){ .kind = EV_KEY, .key = keycode, .unicode = unicode, .down = down }); }
+
+/* The next code point of a UTF-8 string, or -1 at the end/malformed byte. */
+static int utf8_next(const unsigned char **pp)
+{
+    const unsigned char *p = *pp;
+    unsigned c = *p;
+    if (c == 0) { return -1; }
+    p++;
+    int n; unsigned cp;
+    if (c < 0x80) { *pp = p; return (int)c; }
+    if ((c & 0xE0) == 0xC0) { n = 1; cp = c & 0x1Fu; }
+    else if ((c & 0xF0) == 0xE0) { n = 2; cp = c & 0x0Fu; }
+    else if ((c & 0xF8) == 0xF0) { n = 3; cp = c & 0x07u; }
+    else { *pp = p; return -1; }
+    for (int i = 0; i < n; i++) {
+        if ((*p & 0xC0) != 0x80) { *pp = p; return -1; }
+        cp = (cp << 6) | (*p++ & 0x3Fu);
+    }
+    *pp = p;
+    return (int)cp;
+}
+
+/* Typed text: Godot's Android input takes text as a key event whose Unicode field is the character. */
+void tl_godot_text(const char *utf8)
+{
+    if (!utf8) return;
+    const unsigned char *p = (const unsigned char *)utf8;
+    for (;;) {
+        int cp = utf8_next(&p);
+        if (cp < 0) break;
+        if (cp == '\r') continue;
+        if (cp == '\n') { tl_godot_key(66 /* KEYCODE_ENTER */, true); tl_godot_key(66, false); continue; }
+        tl_godot_key_unicode(0, cp, true);
+        tl_godot_key_unicode(0, cp, false);
+    }
+}
 
 /*
  * GodotLib.dispatchTouchEvent(event, actionPointerId, pointerCount, positions, doubleTap): an Android MotionEvent's
@@ -266,12 +303,12 @@ static void send_key(const event *e)
         typedef void (*key4_fn)(void *env, void *cls, int phys, int uni, int label, uint8_t pressed, uint8_t echo);
         static key4_fn fn;
         if (!fn) fn = (key4_fn)native_of("key", "(IIIZZ)V");
-        if (fn) fn(tl_jni_env(), tl_jni_class_object(LIB), e->key, 0, e->key, e->down, 0);
+        if (fn) fn(tl_jni_env(), tl_jni_class_object(LIB), e->key, e->unicode, e->key, e->down, 0);
     } else {
         typedef void (*key3_fn)(void *env, void *cls, int code, int scan, int uni, uint8_t pressed);
         static key3_fn fn;
         if (!fn) fn = (key3_fn)native_of("key", "(IIIZ)V");
-        if (fn) fn(tl_jni_env(), tl_jni_class_object(LIB), e->key, e->key, 0, e->down);
+        if (fn) fn(tl_jni_env(), tl_jni_class_object(LIB), e->key, e->key, e->unicode, e->down);
     }
 }
 
