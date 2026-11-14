@@ -5,7 +5,10 @@ options:
     # 15.5: what QEMU, ANGLE and rppairing are built for, and the TrollStore
     # and Dopamine iOS 15 devices (#92). Compat15.swift stands in for the
     # iOS 16 SwiftUI the screens use.
-    iOS: "15.5"
+    # Diagnostic fork: built against a newer SwiftUI SDK whose builder
+    # availability (buildIf) starts at iOS 16. The diagnostic IPA only needs to
+    # run on the reporter's iOS 27 device.
+    iOS: "16.0"
   createIntermediateGroups: true
 
 settings:
