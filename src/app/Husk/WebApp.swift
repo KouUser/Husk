@@ -56,18 +56,6 @@ final class WebAppRuntime: NSObject {
     private var bridgeSecret = Int.random(in: 1000...999_999)
     private var statusBarColor: String?
 
-    // MARK: - web game locale (Wolf / Woditor filename fix)
-    // Some web game engines (notably the Wolf/Woditor runtime this game is built on) decide which
-    // filename codepage to use from the locale the page reports (their wasm ships a
-    // ENU_USA.1252 / jpn_jpn.932 / chs_chn.936 map). WKWebView reports a different locale shape than
-    // Android's Chromium WebView, so a multi-byte picture name such as 黒.png gets transcoded to an
-    // empty string -> "[Picture display] File Read Error Data/Picture/.png". Pin the locale reported
-    // to the page to a CJK one so the engine picks a multi-byte codepage. Set `forcedLanguageTag` to
-    // nil to restore the device locale.
-    private static let forceCJKLocale = true
-    private static let forcedLanguageTag: String? = "zh-CN"
-    private static let forcedLanguageCode: String? = "zh"
-
     private static var running: [String: WebAppRuntime] = [:]
 
     /// The app's runtime, made (and its files copied out) the first time.
@@ -164,45 +152,7 @@ final class WebAppRuntime: NSObject {
         let replaceable = """
         ['speechSynthesis'].forEach(function (k) { try { var v = window[k]; Object.defineProperty(window, k, { value: v, writable: true, configurable: true }); } catch (x) {} });
         """
-        // Surface the game engine's own console/warnings into husk.log. Wolf/Woditor prints its
-        // "File Read Error ... Process mark:[Map ...]" diagnostics here, which is the fastest way to
-        // confirm the locale fix (or see the real failing path) on device.
-        let engineLog = """
-        ['log','warn','error'].forEach(function (lvl) { try { var orig = console[lvl]; console[lvl] = function () { try { var a = Array.prototype.map.call(arguments, function (x) { return typeof x === 'string' ? x : String(x); }).join(' '); window.webkit.messageHandlers.huskLog.postMessage('engine.' + lvl + ': ' + a); } catch (x) {} return orig.apply(console, arguments); }; } catch (x) {} });
-        """
-
-        let localeTagExpr = Self.forceCJKLocale ? "'\(Self.forcedLanguageTag ?? "")'" : "null"
-        let localeCodeExpr = Self.forceCJKLocale ? "'\(Self.forcedLanguageCode ?? "")'" : "null"
-        let localePatch = """
-        (function () { var tag = \(localeTagExpr), code = \(localeCodeExpr);
-          var envLang = tag ? tag.replace(/-/g, '_') + '.UTF-8' : null;
-          if (tag) {
-            // The game's Emscripten glue derives C LANG from globalThis.navigator.language:
-            //   LANG: (navigator.language ?? 'C').replace('-', '_') + '.UTF-8'
-            // and the Wolf runtime maps that to a filename codepage (chs_chn.936 / jpn_jpn.932 /
-            // ENU_USA.1252). WKWebView reports a different language than Chromium did on Android,
-            // so a multi-byte picture name gets transcoded away -> Data/Picture/.png.
-            // Override on both the prototype and the instance for WebKit builds where one is locked.
-            try { Object.defineProperty(Navigator.prototype, 'language', { get: function () { return tag; }, configurable: true }); } catch (x) {}
-            try { Object.defineProperty(Navigator.prototype, 'languages', { get: function () { return [tag]; }, configurable: true }); } catch (x) {}
-            try { Object.defineProperty(Navigator.prototype, 'userLanguage', { get: function () { return tag; }, configurable: true }); } catch (x) {}
-            try { Object.defineProperty(navigator, 'language', { get: function () { return tag; }, configurable: true }); } catch (x) {}
-            try { Object.defineProperty(navigator, 'languages', { get: function () { return [tag]; }, configurable: true }); } catch (x) {}
-            try { document.documentElement.setAttribute('lang', tag); } catch (x) {}
-          }
-          // Some Emscripten builds let Module.ENV override LANG. This glue does not, but setting it
-          // is harmless and covers other engines/game versions that do.
-          try {
-            window.Module = window.Module || {};
-            window.Module.ENV = window.Module.ENV || {};
-            if (envLang) { window.Module.ENV.LANG = envLang; window.Module.ENV.LC_ALL = envLang; window.Module.ENV.LC_CTYPE = envLang; }
-          } catch (x) {}
-          try { window.huskForcedLanguageTag = tag; window.huskForcedLanguageCode = code; } catch (x) {}
-          try { window.webkit.messageHandlers.huskLog.postMessage('web: locale pinned to ' + (tag || 'device') + ' (was ' + navigator.language + '), C LANG=' + (envLang || 'device')); } catch (x) {}
-        })();
-        """
-
-        return errors + replaceable + engineLog + localePatch + bootScriptForKind()
+        return errors + replaceable + bootScriptForKind()
     }
 
     private func bootScriptForKind() -> String {
@@ -280,13 +230,9 @@ final class WebAppRuntime: NSObject {
         case ("Device", "getBatteryInfo"):
             ok(["batteryLevel": Self.batteryLevel, "isCharging": false])
         case ("Device", "getLanguageCode"):
-            let value = Self.forceCJKLocale ? (Self.forcedLanguageCode ?? (Locale.current.huskLanguageCode ?? "en"))
-                                           : (Locale.current.huskLanguageCode ?? "en")
-            ok(["value": value])
+            ok(["value": Locale.current.huskLanguageCode ?? "en"])
         case ("Device", "getLanguageTag"):
-            let value = Self.forceCJKLocale ? (Self.forcedLanguageTag ?? (Locale.preferredLanguages.first ?? "en-US"))
-                                           : (Locale.preferredLanguages.first ?? "en-US")
-            ok(["value": value])
+            ok(["value": Locale.preferredLanguages.first ?? "en-US"])
         case ("StatusBar", "setBackgroundColor"):
             statusBarColor = options["color"] as? String
             NotificationCenter.default.post(name: Self.chromeChanged, object: self)
